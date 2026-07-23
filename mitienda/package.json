@@ -1,0 +1,19 @@
+{
+  "name": "mitienda-api",
+  "version": "0.1.0",
+  "description": "MiTienda.pe-style e-commerce store builder — REST API (Express + SQLite)",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "seed": "node src/db.js --seed"
+  },
+  "keywords": ["ecommerce", "tienda", "mitienda", "express", "sqlite"],
+  "license": "ISC",
+  "dependencies": {
+    "better-sqlite3": "^12.2.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0"
+  }
+}

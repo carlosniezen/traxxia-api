@@ -1,0 +1,5 @@
+node_modules/
+mitienda.sqlite
+mitienda.sqlite-shm
+mitienda.sqlite-wal
+*.log
