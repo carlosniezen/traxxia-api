@@ -22,6 +22,18 @@ db.exec(`
     sort_order integer not null default 0
   );
 
+  create table if not exists agenda_items (
+    id integer primary key autoincrement,
+    date text not null,
+    start_time text,
+    end_time text,
+    title text not null,
+    pillar_id integer references pillars(id) on delete set null,
+    done integer not null default 0,
+    notes text,
+    created_at text default (datetime('now'))
+  );
+
   create table if not exists initiatives (
     id integer primary key autoincrement,
     pillar_id integer not null references pillars(id) on delete cascade,
@@ -36,24 +48,39 @@ db.exec(`
   );
 `);
 
-// Default S.T.R.A.T.E.G.I.C. pillars — editable via PUT /pillars/:id so the
-// client can align names/descriptions with the exact wording of the model.
+// The nine pillars of the S.T.R.A.T.E.G.I.C. model (Mentalidad Estratégica 2.0).
+// Still editable via PUT /pillars/:id.
 const DEFAULT_PILLARS = [
-  ['S', 'Scan the Environment', 'Sense market shifts, competitors, customers and trends before they hit.'],
-  ['T', 'Target Where to Compete', 'Choose the markets, segments and positions where the company will play to win.'],
-  ['R', 'Resources & Capabilities', 'Align capital, talent and capabilities behind the chosen priorities.'],
-  ['A', 'Agility', 'Build the ability to adapt plans quickly as uncertainty resolves.'],
-  ['T', 'Transformation', 'Drive the structural changes the strategy requires.'],
-  ['E', 'Execution', 'Turn priorities into strategic bets with owners, milestones and cadence.'],
-  ['G', 'Governance & Metrics', 'Measure progress, hold owners accountable and correct course.'],
-  ['I', 'Innovation', 'Create new sources of growth and differentiation.'],
-  ['C', 'Culture', 'Shape the mindset and behaviors that sustain the strategy.'],
+  ['S', 'Strategies', 'Defining where to compete and how to win.'],
+  ['T', 'Tactics', 'The specific, shorter-term actions needed to advance the broader strategy.'],
+  ['R', 'Resources', 'Allocating capital, talent, and time strictly to the right priorities.'],
+  ['A', 'Analytics and Data', 'Leveraging empirical insights and data to measure real progress, uncover blind spots, and drive objective decision-making.'],
+  ['T', 'Technology', 'Using tech as a core multiplier for strategic impact.'],
+  ['E', 'Execution', 'Turning priorities into tangible, trackable bets with clear owners and expected results.'],
+  ['G', 'Governance', 'The structured cadences and decision-making processes that keep the execution rhythm alive and enforce accountability.'],
+  ['I', 'Innovation', 'Continuously adapting, testing new hypotheses, and evolving the business to stay ahead of market shifts.'],
+  ['C', 'Culture', 'The mindset and behaviors across the team that ultimately determine whether the strategy takes root.'],
+];
+
+// Placeholder wording shipped before the model's official definitions landed;
+// existing databases still carrying it are upgraded in place.
+const SUPERSEDED_NAMES = [
+  'Scan the Environment', 'Target Where to Compete', 'Resources & Capabilities',
+  'Agility', 'Transformation', 'Governance & Metrics',
 ];
 
 const pillarCount = db.prepare('select count(*) as n from pillars').get().n;
 if (pillarCount === 0) {
   const insert = db.prepare('insert into pillars (letter,name,description,sort_order) values (?,?,?,?)');
   DEFAULT_PILLARS.forEach(([letter, name, description], i) => insert.run(letter, name, description, i));
+} else {
+  const stale = db.prepare(
+    `select count(*) as n from pillars where name in (${SUPERSEDED_NAMES.map(() => '?').join(',')})`
+  ).get(...SUPERSEDED_NAMES).n;
+  if (stale === SUPERSEDED_NAMES.length) {
+    const update = db.prepare('update pillars set letter=?, name=?, description=? where sort_order=?');
+    DEFAULT_PILLARS.forEach(([letter, name, description], i) => update.run(letter, name, description, i));
+  }
 }
 
 const app = express();
@@ -71,6 +98,48 @@ app.put('/pillars/:id', (req,res)=>{
   const { letter = current.letter, name = current.name, description = current.description } = req.body;
   db.prepare('update pillars set letter=?, name=?, description=? where id=?')
     .run(letter, name, description, current.id);
+  res.json({ ok: true });
+});
+
+// ---- Personal agenda items ----
+app.get('/agenda-items', (req,res)=>{
+  const { date, from, to } = req.query;
+  let sql = 'select * from agenda_items';
+  const where = [], params = [];
+  if (date)      { where.push('date=?');  params.push(date); }
+  else {
+    if (from) { where.push('date>=?'); params.push(from); }
+    if (to)   { where.push('date<=?'); params.push(to); }
+  }
+  if (where.length) sql += ' where ' + where.join(' and ');
+  sql += " order by date, coalesce(start_time,'99:99')";
+  res.json(db.prepare(sql).all(...params));
+});
+
+app.post('/agenda-items', (req,res)=>{
+  const { date, title, start_time=null, end_time=null, pillar_id=null, done=0, notes=null } = req.body;
+  if (!date || !title) return res.status(400).json({ error: 'date and title are required' });
+  if (pillar_id != null && !db.prepare('select id from pillars where id=?').get(pillar_id))
+    return res.status(400).json({ error: 'unknown pillar_id' });
+  const info = db.prepare(
+    'insert into agenda_items (date,start_time,end_time,title,pillar_id,done,notes) values (?,?,?,?,?,?,?)'
+  ).run(date, start_time, end_time, title, pillar_id, done ? 1 : 0, notes);
+  res.json({ id: info.lastInsertRowid });
+});
+
+app.put('/agenda-items/:id', (req,res)=>{
+  const current = db.prepare('select * from agenda_items where id=?').get(req.params.id);
+  if (!current) return res.status(404).json({ error: 'agenda item not found' });
+  const merged = { ...current, ...req.body };
+  db.prepare(
+    'update agenda_items set date=?, start_time=?, end_time=?, title=?, pillar_id=?, done=?, notes=? where id=?'
+  ).run(merged.date, merged.start_time, merged.end_time, merged.title, merged.pillar_id,
+        merged.done ? 1 : 0, merged.notes, current.id);
+  res.json({ ok: true });
+});
+
+app.delete('/agenda-items/:id', (req,res)=>{
+  db.prepare('delete from agenda_items where id=?').run(req.params.id);
   res.json({ ok: true });
 });
 
